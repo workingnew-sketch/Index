@@ -2,6 +2,10 @@
 <html lang="en-IN">
 <head>
 <meta charset="UTF-8">
+<!-- Security policy. The two sha256 values are fingerprints of the <style> and <script> blocks below:
+     if either block changes, its fingerprint here must be recomputed or the page stops working. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-cfKYum8ikHv4+EhZjpVJTS2ePScS4ZwJ6dRrqnaCQGM='; style-src 'sha256-BiqAIIDZjamWyg2XR3gwEHd/di5ydl6Zz2UnN2xGovk=' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src data:; connect-src https://translate.googleapis.com https://clients5.google.com https://inputtools.google.com https://api.mymemory.translated.net; base-uri 'none'; form-action 'none'; object-src 'none'; upgrade-insecure-requests">
+<meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Panchbhasha: English, Hindi, Hinglish, Sanskrit, Marathi aur Marwadi translator</title>
 <meta name="description" content="English, Hindi, Hinglish, Sanskrit, Marathi aur Marwadi ke beech translate kijiye, aur wapas translate karke matlab check kijiye.">
@@ -194,6 +198,9 @@
   }
   .count { font-size: 15px; color: var(--neel-soft); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .count.over { color: var(--sindoor); font-weight: 600; }
+  /* output labels (dataset, beta, backup) can be long: let them wrap beside the buttons */
+  #outMeta { white-space: normal; min-width: 0; flex: 1 1 auto; line-height: 1.35; text-wrap: pretty; }
+  .tools .btnrow { flex: none; }
   .btnrow { display: flex; align-items: center; gap: 4px; }
 
   .icon-btn {
@@ -438,7 +445,11 @@
 
     <p class="note">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 7.5v.5"/></svg>
-      <span>Yeh machine translation hai. Koi bhi machine har vakya 100% sahi nahi deti, khaas kar muhavare, Sanskrit grammar, Marwadi ki local boliyan aur Hinglish ki spelling (ek hi shabd kai tarah likha jaata hai, jaise “hai” aur “h”). Legal, medical ya sarkari kaagaz ke liye “Wapas check” se matlab milaiye aur kisi jaankar se padhwa lijiye.</span>
+      <span>Yeh machine translation hai. Koi bhi machine har vakya 100% sahi nahi deti, khaas kar muhavare, Sanskrit grammar, Marwadi ki local boliyan aur Hinglish ki spelling (ek hi shabd kai tarah likha jaata hai, jaise “hai” aur “h”). Legal, medical ya sarkari kaagaz ke liye “Wapas check” se matlab milaiye aur kisi jaankar se padhwa lijiye. Marwadi aur Sanskrit abhi <strong>beta</strong> mein hain: inmein galtiyan zyada ho sakti hain.</span>
+    </p>
+    <p class="note">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
+      <span>Privacy: aapka likha text translation ke liye Google aur MyMemory ki services par bheja jaata hai. Password, bank details ya koi niji jaankari yahan mat likhiye. Pichhle translation sirf isi device par save rehte hain.</span>
     </p>
 
     <section class="history" id="history" aria-labelledby="histTitle">
@@ -459,6 +470,13 @@
 <script>
 (() => {
   "use strict";
+
+  // Security: refuse to run inside another site's frame (clickjacking). GitHub Pages cannot send frame-ancestors.
+  if (window.top !== window.self) {
+    document.documentElement.textContent = "";
+    try { window.top.location.href = window.self.location.href; } catch {}
+    return;
+  }
 
   // Chip labels are Roman (Hinglish UI). Output stays in each language's own script.
   const LANGS = {
@@ -486,13 +504,16 @@
   const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
 
   const saved = loadState();
+  const isLang = (c) => typeof c === "string" && Object.prototype.hasOwnProperty.call(LANGS, c);
+  const okItem = (x) => x && typeof x === "object" && isLang(x.to) && (isLang(x.from) || typeof x.from === "string")
+    && typeof x.src === "string" && typeof x.out === "string" && x.src.length <= 5000 && x.out.length <= 20000;
   const state = {
-    from: saved.from && (saved.from === "auto" || LANGS[saved.from]) ? saved.from : "auto",
-    to: saved.to && LANGS[saved.to] ? saved.to : "hi",
+    from: saved.from === "auto" || isLang(saved.from) ? saved.from : "auto",
+    to: isLang(saved.to) ? saved.to : "hi",
     detected: null,
     result: "",
     resultFor: "",
-    history: Array.isArray(saved.history) ? saved.history.slice(0, 12) : []
+    history: Array.isArray(saved.history) ? saved.history.filter(okItem).slice(0, 12) : []
   };
   if (state.from === state.to) state.to = state.to === "hi" ? "en" : "hi";
 
@@ -623,13 +644,61 @@
       else {
         // segment count drifted: fall back to one word per request for this batch
         await Promise.all(batch.map(async w => {
-          const r1 = await fetch("https://inputtools.google.com/request?itc=hi-t-i0-und&num=1&cp=0&cs=1&ie=utf-8&oe=utf-8&text=" + encodeURIComponent(w), { signal });
-          const d1 = await r1.json();
-          translitCache.set(w, (d1[0] === "SUCCESS" && d1[1][0] && d1[1][0][1][0]) || w);
+          let got1 = w;
+          try {
+            const r1 = await fetch("https://inputtools.google.com/request?itc=hi-t-i0-und&num=1&cp=0&cs=1&ie=utf-8&oe=utf-8&text=" + encodeURIComponent(w), { signal });
+            const d1 = await r1.json();
+            got1 = (d1[0] === "SUCCESS" && d1[1] && d1[1][0] && d1[1][0][1] && d1[1][0][1][0]) || w;
+          } catch (err) { if (err.name === "AbortError") throw err; }
+          translitCache.set(w, got1);
         }));
       }
     }
     return text.replace(/[A-Za-z]+/g, w => translitCache.get(w.toLowerCase()) || w);
+  }
+  /* Devanagari -> everyday Hinglish spelling, used only when Google's romanization is unavailable.
+     Simple rules: long vowels written short (aa -> a), inherent "a" dropped at word end and in the
+     usual middle position (chahati -> chahti). Not perfect, but readable. */
+  const R_CONS = { "क":"k","ख":"kh","ग":"g","घ":"gh","ङ":"n","च":"ch","छ":"chh","ज":"j","झ":"jh","ञ":"n",
+    "ट":"t","ठ":"th","ड":"d","ढ":"dh","ण":"n","त":"t","थ":"th","द":"d","ध":"dh","न":"n","प":"p","फ":"ph",
+    "ब":"b","भ":"bh","म":"m","य":"y","र":"r","ल":"l","ळ":"l","व":"v","श":"sh","ष":"sh","स":"s","ह":"h" };
+  const R_NUKTA = { "क":"q","ख":"kh","ग":"gh","ज":"z","ड":"r","ढ":"rh","फ":"f" };
+  const R_VOW = { "अ":"a","आ":"a","इ":"i","ई":"i","उ":"u","ऊ":"u","ऋ":"ri","ए":"e","ऐ":"ai","ओ":"o","औ":"au","ऑ":"o" };
+  const R_MATRA = { "ा":"a","ि":"i","ी":"i","ु":"u","ू":"u","ृ":"ri","े":"e","ै":"ai","ो":"o","ौ":"au","ॉ":"o" };
+  function toRoman(text) {
+    return text.normalize("NFD").replace(/[\u0900-\u097F]+/g, word => {
+      const units = []; // { c: consonant roman, v: vowel roman or null (inherent a) or "" (virama) } or { v } for vowels/signs
+      for (let i = 0; i < word.length; i++) {
+        const ch = word[i];
+        if (R_CONS[ch]) {
+          let c = R_CONS[ch];
+          if (word[i + 1] === "\u093C") { c = R_NUKTA[ch] || c; i++; }
+          let v = null;
+          const n = word[i + 1];
+          if (R_MATRA[n] !== undefined) { v = R_MATRA[n]; i++; }
+          else if (n === "\u094D") { v = ""; i++; }
+          units.push({ c, v });
+        } else if (R_VOW[ch]) units.push({ c: "", v: R_VOW[ch] });
+        else if (ch === "ं" || ch === "ँ") units.push({ c: "", v: "n", nasal: true });
+        else if (ch === "ः") units.push({ c: "", v: "h", nasal: true });
+        else if (ch === "।" || ch === "॥") units.push({ c: "", v: "." , nasal: true });
+        else if (/[०-९]/.test(ch)) units.push({ c: "", v: String(ch.charCodeAt(0) - 0x966), nasal: true });
+      }
+      // inherent "a": dropped at word end, and in the middle when a vowel sound comes before
+      // and a consonant with its own vowel sign comes after (chahati -> chahti, jayapur -> jaypur)
+      const dropped = [];
+      return units.map((u, k) => {
+        if (!u.c || u.v !== null) return u.c + u.v;
+        const last = units.slice(k + 1).every(x => x.nasal);
+        // keep the final "a" after a joined consonant: satya, mitra, shukla
+        if (last && k > 0 && units[k - 1].v !== "") { dropped[k] = true; return u.c; }
+        const prev = units[k - 1], next = units[k + 1];
+        const prevVowel = k > 0 && !prev.nasal && prev.v !== "" && !dropped[k - 1];
+        const nextFull = next && next.c && next.v !== null && next.v !== "";
+        if (prevVowel && nextFull) { dropped[k] = true; return u.c; }
+        return u.c + "a";
+      }).join("");
+    });
   }
   function tidyRoman(s) {
     return s.replace(/\s+([,.!?])/g, "$1").replace(/(^|[.!?]\s+|\n)([a-z])/g, (m, a, b) => a + b.toUpperCase());
@@ -637,9 +706,25 @@
   // Romanization lowercases everything; restore names the user capitalised mid-sentence (Jodhpur, Rahul, India)
   function keepNames(source, roman) {
     const names = new Map();
-    (source.match(/(?<![.!?]\s*|^)\b[A-Z][a-z]+/g) || []).forEach(n => names.set(n.toLowerCase(), n));
+    // capitalised words that do not start a sentence (no lookbehind: older iPhones cannot parse it)
+    source.split(/[.!?]+/).forEach(sentence => {
+      (sentence.trim().match(/\b[A-Z][a-z]+/g) || []).slice(sentence.trim().match(/^[A-Z]/) ? 1 : 0)
+        .forEach(n => names.set(n.toLowerCase(), n));
+    });
     if (!names.size) return roman;
     return roman.replace(/\b[A-Za-z]+\b/g, w => names.get(w.toLowerCase()) || w);
+  }
+  // Offline guess, used only when Google cannot detect the language: enough everyday Hindi words = Hinglish
+  const HINGLISH_WORDS = new Set(("hai hain ho hoon hun tha thi kya kyu kyun kyon kaise kaisa kahan kab kaun " +
+    "main mai mein mujhe mera meri mere hum ham humara tum tumhara aap aapka apna wo woh ye yeh unka uska " +
+    "nahi nahin haan ji ka ki ke ko se aur bhi toh raha rahi rahe gaya gayi karo karna kar " +
+    "ja jana jao aao aana chahiye chahta chahti accha acha theek thik bahut sab kuch kal aaj abhi ghar " +
+    "bhai yaar dost pani khana kitna kitne batao bolo suno dekho").split(" "));
+  function looksHinglish(text) {
+    const words = (text.toLowerCase().match(/[a-z]+/g) || []);
+    if (!words.length) return false;
+    const hits = words.filter(w => HINGLISH_WORDS.has(w)).length;
+    return hits >= 1 && hits / words.length >= 0.3;
   }
   const isLatin = (s) => {
     const letters = s.replace(/[\s\d\p{P}\p{S}]/gu, "");
@@ -648,14 +733,88 @@
 
   async function myMemory(text, sl, tl, signal) {
     if (sl === "auto") sl = /[ऀ-ॿ]/.test(text) ? "hi" : "en";
+    // MyMemory has no Marwadi: go through Hindi, the closest language it knows, and say so under the output
+    if (sl === "mwr" || tl === "mwr") fallback.approx = true;
+    if (sl === "mwr") sl = "hi";
+    if (tl === "mwr") tl = "hi";
+    if (sl === tl) return { text, detected: sl };
     const url = "https://api.mymemory.translated.net/get?langpair=" + sl + "|" + tl + "&q=" + encodeURIComponent(text.slice(0, 480));
     const r = await fetch(url, { signal });
     if (!r.ok) throw new Error("HTTP " + r.status);
     const d = await r.json();
     if (d.responseStatus !== 200 || !d.responseData) throw new Error(d.responseDetails || "fallback failed");
-    return { text: d.responseData.translatedText, detected: sl };
+    // MyMemory's shared memory sometimes returns a match in the wrong script (Hindi for hi->en):
+    // keep only an answer written in the target language's script
+    const wantLatin = tl === "en";
+    const fits = (t) => typeof t === "string" && t.trim() && (wantLatin ? !/[ऀ-ॿ]/.test(t) : /[ऀ-ॿ]/.test(t));
+    let out = d.responseData.translatedText;
+    if (!fits(out)) {
+      const m = (d.matches || []).find(x => fits(x.translation));
+      if (m) out = m.translation; // else keep MyMemory's answer: short words like "hi" can stay as they are
+    }
+    return { text: out, detected: sl };
   }
 
+  // split text into pieces of at most `max` characters, at sentence ends where possible
+  function pieces(text, max) {
+    if (text.length <= max) return [text];
+    const parts = text.match(/[^।॥.!?\n]+[।॥.!?\n]*\s*/g) || [text];
+    const out = [];
+    let cur = "";
+    for (const p of parts) {
+      if ((cur + p).length > max && cur) { out.push(cur); cur = ""; }
+      if (p.length > max) {
+        // one very long sentence: break it at spaces
+        let rest = p;
+        while (rest.length > max) {
+          let cut = rest.lastIndexOf(" ", max);
+          if (cut < max / 2) cut = max;
+          out.push(rest.slice(0, cut)); rest = rest.slice(cut);
+        }
+        cur = rest;
+      } else cur += p;
+    }
+    if (cur.trim()) out.push(cur);
+    return out.filter(x => x.trim());
+  }
+  async function inPieces(fn, text, sl, tl, max, signal) {
+    let detected = null;
+    const outs = [];
+    for (const piece of pieces(text, max)) {
+      const r = await fn(piece.trim(), sl, tl, signal);
+      if (!detected) detected = r.detected;
+      outs.push(r.text);
+    }
+    return { text: outs.join(" "), detected };
+  }
+  // MyMemory takes at most ~500 characters per request
+  const myMemoryLong = (text, sl, tl, signal) => inPieces(myMemory, text, sl, tl, 480, signal);
+
+  // Second Google endpoint (the one Chrome's dictionary extension uses). Same translations as the
+  // main one, but no romanization. Used when the main endpoint is busy or blocked for this visitor.
+  async function google2(text, sl, tl, signal) {
+    const url = "https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=" + sl + "&tl=" + tl + "&q=" + encodeURIComponent(text);
+    const r = await fetch(url, { signal });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const d = await r.json();
+    const first = Array.isArray(d) ? d[0] : null;
+    if (Array.isArray(first) && typeof first[0] === "string") return { text: first[0], detected: typeof first[1] === "string" ? first[1] : null };
+    if (typeof first === "string") return { text: first, detected: null };
+    throw new Error("unexpected reply");
+  }
+  // GET request: keep each piece short so the address stays a safe length
+  const google2Long = (text, sl, tl, signal) => inPieces(google2, text, sl, tl, 600, signal);
+
+  // Google sometimes spells common Hindi verb endings the chat way ("एग्जाम हे।", "जा रहा हु।").
+  // Fix only at the end of a sentence, where "हे" cannot be the vocative "हे भगवान".
+  const tidyHindi = (s) => s
+    .replace(/(^|\s)हे(?=\s*[।.!?]|\s*$)/g, "$1है")
+    .replace(/(^|\s)हु(?=\s*[।.!?]|\s*$)/g, "$1हूँ")
+    // "मई" (the month) is kept when a date word or postposition follows: "मई में", "मई के", "मई 2025"
+    .replace(/(^|[।.!?]\s*)मई(?=\s(?!में|के|का|की|को|से|तक|महीन|[०-९0-9]))/g, "$1मैं");
+
+  // what the backup engine did during the current translation (shown under the output)
+  const fallback = { used: false, approx: false, noRoman: false };
   async function translateChunks(text, sl, tl, signal) {
     const chunks = splitChunks(text);
     let detected = null;
@@ -665,9 +824,16 @@
       try { res = await google(c, sl, tl, signal); }
       catch (err) {
         if (err.name === "AbortError") throw err;
-        res = await myMemory(c, sl, tl, signal);
+        try { res = await google2Long(c, sl, tl, signal); }
+        catch (err2) {
+          if (err2.name === "AbortError") throw err2;
+          res = await myMemoryLong(c, sl, tl, signal);
+          fallback.used = true;
+        }
+        if (tl === "hi" && !res.roman) { res.text = tidyHindi(res.text); res.roman = toRoman(res.text); fallback.noRoman = true; }
       }
       if (!detected && res.detected) detected = res.detected;
+      if (tl === "hi") res.text = tidyHindi(res.text);
       outParts.push(res.text);
       romanParts.push(res.roman || res.text);
     }
@@ -680,11 +846,26 @@
     let source = text, from = sl, detected = null;
 
     if (from === "auto" && isLatin(text)) {
-      const probe = await translateChunks(text.slice(0, 400), "auto", "en", signal);
-      if (probe.detected === "hi") from = "hinglish";
+      // Language probe goes to Google only. If Google is down or blocked, carry on as English
+      // so the backup service can still translate instead of the whole request failing.
+      let probe = null;
+      try { probe = await google(text.slice(0, 400), "auto", "en", signal); }
+      catch (err) {
+        if (err.name === "AbortError") throw err;
+        try { probe = await google2(text.slice(0, 400), "auto", "en", signal); }
+        catch (err2) { if (err2.name === "AbortError") throw err2; }
+      }
+      if (!probe) from = looksHinglish(text) ? "hinglish" : "en";
+      else if (probe.detected === "hi") from = "hinglish";
     }
     if (from === "hinglish") {
-      source = await toDevanagari(text, signal);
+      try { source = await toDevanagari(text, signal); }
+      catch (err) {
+        if (err.name === "AbortError") throw err;
+        const e = new Error("transliteration unavailable");
+        e.translit = true;
+        throw e;
+      }
       from = "hi";
       detected = "hinglish";
     }
@@ -835,6 +1016,13 @@
       renderChips();
       saveState();
       toast("Text Devanagari mein hai, isliye bhasha apne aap pehchani ja rahi hai");
+    } else if ((state.from === "sa" || state.from === "mr" || state.from === "mwr") && isLatin(text)) {
+      // Google needs these in Devanagari; Roman text is almost always English or Hinglish
+      state.from = "auto";
+      state.detected = null;
+      renderChips();
+      saveState();
+      toast("Text Roman mein hai, isliye bhasha apne aap pehchani ja rahi hai");
     } else if (state.from === "hi" && isLatin(text)) {
       // Hindi typed in Roman letters is Hinglish; sending it to Google as Hindi gives nonsense
       state.from = "hinglish";
@@ -849,6 +1037,7 @@
     closeCheck();
     setBusy(true);
     goBtn.disabled = true;
+    fallback.used = fallback.approx = fallback.noRoman = false;
 
     try {
       const res = await translateText(text, state.from, state.to, controller.signal);
@@ -864,21 +1053,27 @@
       setResultButtons(true);
 
       const realFrom = state.from === "auto" ? res.detected : state.from;
+      const tags = [];
       if (realFrom === state.to) {
-        outMeta.textContent = "Source aur target bhasha ek hi hai";
-      } else if (state.from === "auto" && realFrom && !LANGS[realFrom]) {
-        outMeta.textContent = "Pehchani gayi bhasha: " + realFrom;
-      } else if (res.fromDataset) {
-        outMeta.textContent = res.sentences > 1
-          ? res.sentences + " mein se " + res.fromDataset + " vakya Marwadi dataset se"
-          : "Marwadi dataset se";
+        tags.push("Source aur target bhasha ek hi hai");
       } else {
-        outMeta.textContent = res.text.length.toLocaleString("en-IN") + " akshar";
+        if (state.from === "auto" && realFrom && !LANGS[realFrom]) tags.push("Pehchani gayi bhasha: " + realFrom);
+        else if (res.fromDataset) tags.push((res.sentences > 1
+          ? res.sentences + " mein se " + res.fromDataset + " vakya Marwadi dataset se"
+          : "Marwadi dataset se") + " (unverified)");
+        else tags.push(res.text.length.toLocaleString("en-IN") + " akshar");
+        if ([realFrom, state.to].some(c => c === "mwr" || c === "sa") && !(res.fromDataset && res.fromDataset === res.sentences)) tags.push("beta");
+        if (fallback.used) tags.push("backup service se");
+        if (fallback.used && fallback.approx) tags.push("Marwadi ki jagah Hindi jaisa jawab");
+        if (fallback.noRoman && state.to === "hinglish") tags.push("Hinglish spelling apne aap bani hai");
       }
+      outMeta.textContent = tags.join(" · ");
       addHistory({ from: realFrom || state.from, to: state.to, src: text, out: res.text });
     } catch (err) {
       if (err.name === "AbortError" || my !== reqId) return;
-      showError(navigator.onLine === false
+      showError(err.translit
+        ? "Hinglish ko Hindi akshar mein badalne wali service abhi jawab nahi de rahi. Kuch der baad dobara try kijiye, ya text Devanagari (हिंदी) mein likhiye."
+        : navigator.onLine === false
         ? "Internet band hai. Connection jod kar dobara “Translate karein” dabaiye."
         : "Translation service se jawab nahi aaya. Kuch second baad dobara “Translate karein” dabaiye.");
     } finally {
@@ -1009,7 +1204,10 @@
     } catch {
       const t = document.createElement("textarea");
       t.value = state.result; document.body.append(t); t.select();
-      document.execCommand("copy"); t.remove();
+      let ok = false;
+      try { ok = document.execCommand("copy"); } catch {}
+      t.remove();
+      if (!ok) { toast("Copy nahi ho paya. Text select karke Ctrl + C dabaiye."); return; }
     }
     copyBtn.classList.add("on");
     copyBtn.dataset.tip = "Copy ho gaya";
@@ -1106,7 +1304,10 @@
     toastId = setTimeout(() => toastEl.classList.remove("show"), 2200);
   }
   function loadState() {
-    try { return JSON.parse(localStorage.getItem(STORE)) || {}; } catch { return {}; }
+    try {
+      const v = JSON.parse(localStorage.getItem(STORE));
+      return v && typeof v === "object" && !Array.isArray(v) ? v : {};
+    } catch { return {}; }
   }
   function saveState() {
     try { localStorage.setItem(STORE, JSON.stringify({ from: state.from, to: state.to, history: state.history })); } catch {}
